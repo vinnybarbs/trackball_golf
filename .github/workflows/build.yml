@@ -1,0 +1,52 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  GODOT_VERSION: "4.3"
+
+jobs:
+  test-and-export:
+    runs-on: ubuntu-latest
+    container:
+      image: barichello/godot-ci:4.3
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Move export templates into place
+        run: |
+          mkdir -v -p ~/.local/share/godot/export_templates/
+          mv /root/.local/share/godot/export_templates/${GODOT_VERSION}.stable ~/.local/share/godot/export_templates/ || true
+
+      - name: Import project
+        run: godot --headless --editor --quit --path . || true
+
+      - name: Physics tests
+        run: godot --headless --path . -s tests/test_physics.gd
+
+      - name: Export Linux and Windows
+        run: |
+          mkdir -p build/linux build/windows
+          godot --headless --path . --export-release "Linux" build/linux/TrackballGolf.x86_64
+          godot --headless --path . --export-release "Windows" build/windows/TrackballGolf.exe
+
+      - name: Package Batocera port
+        run: |
+          mkdir -p build/batocera/TrackballGolf
+          cp build/linux/TrackballGolf.x86_64 build/batocera/TrackballGolf/
+          cp batocera/TrackballGolf.sh batocera/TrackballGolf.sh.keys build/batocera/
+          chmod +x build/batocera/TrackballGolf.sh build/batocera/TrackballGolf/TrackballGolf.x86_64
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TrackballGolf-batocera
+          path: build/batocera
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TrackballGolf-windows
+          path: build/windows

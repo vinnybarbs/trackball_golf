@@ -1,0 +1,9 @@
+<!-- Add this <game> block inside <gameList> in /userdata/roms/ports/gamelist.xml,
+     or let Batocera pick the game up automatically and just set the name. -->
+<game>
+    <path>./TrackballGolf.sh</path>
+    <name>Trackball Golf</name>
+    <desc>Original arcade golf built for the trackball. Roll back, then roll forward to swing.</desc>
+    <genre>Sports / Golf</genre>
+    <players>1</players>
+</game>
