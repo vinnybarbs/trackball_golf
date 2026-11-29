@@ -32,8 +32,18 @@ func _process(_d: float) -> void:
 	queue_redraw()
 
 
+var _box: StyleBoxFlat
+
+
 func _panel(r: Rect2) -> void:
-	draw_rect(r, Color(0, 0, 0, 0.45))
+	if _box == null:
+		_box = StyleBoxFlat.new()
+		_box.bg_color = Color(0.04, 0.08, 0.06, 0.55)
+		_box.set_corner_radius_all(10)
+		_box.border_color = Color(1, 1, 1, 0.12)
+		_box.set_border_width_all(1)
+		_box.anti_aliasing = true
+	draw_style_box(_box, r)
 
 
 func _text(p: Vector2, s: String, font_size: int, col := Color.WHITE, align := HORIZONTAL_ALIGNMENT_LEFT, width := -1.0) -> void:
@@ -101,7 +111,7 @@ func _draw() -> void:
 	if sub_message != "":
 		_text(Vector2(0, h * 0.36 + 44), sub_message, 24, Color(0.9, 0.9, 0.9), HORIZONTAL_ALIGNMENT_CENTER, w)
 	if hint != "":
-		_text(Vector2(0, h - 24), hint, 18, Color(1, 1, 1, 0.75), HORIZONTAL_ALIGNMENT_CENTER, w)
+		_text(Vector2(0, 40), hint, 17, Color(1, 1, 1, 0.8), HORIZONTAL_ALIGNMENT_CENTER, w)
 
 	if not debug_lines.is_empty():
 		_panel(Rect2(16, 110, 380, 24 * debug_lines.size() + 12))

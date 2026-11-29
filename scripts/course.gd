@@ -158,20 +158,18 @@ static func surface_name(s: Surface) -> String:
 
 # --- Meshes --------------------------------------------------------------------
 
-## Terrain as one vertex-coloured indexed grid mesh. Built straight from
-## arrays so it generates fast on a low-power CPU.
-func build_terrain_mesh(step := 1.25) -> ArrayMesh:
-	var x0 := bounds.position.x - 40.0
-	var z0 := bounds.position.y - 40.0
-	var nx := int((bounds.size.x + 80.0) / step) + 1
-	var nz := int((bounds.size.y + 80.0) / step) + 1
+## Terrain as one indexed grid mesh, built straight from arrays so it
+## generates fast on a low-power CPU. Its look comes from terrain.gdshader.
+func build_terrain_mesh(step := 1.5, margin := 110.0) -> ArrayMesh:
+	var x0 := bounds.position.x - margin
+	var z0 := bounds.position.y - margin
+	var nx := int((bounds.size.x + 2.0 * margin) / step) + 1
+	var nz := int((bounds.size.y + 2.0 * margin) / step) + 1
 	var verts := PackedVector3Array()
 	var norms := PackedVector3Array()
-	var cols := PackedColorArray()
 	var heights := PackedFloat32Array()
 	verts.resize(nx * nz)
 	norms.resize(nx * nz)
-	cols.resize(nx * nz)
 	heights.resize(nx * nz)
 	for iz in nz:
 		for ix in nx:
@@ -187,7 +185,6 @@ func build_terrain_mesh(step := 1.25) -> ArrayMesh:
 			var hu := heights[mini(iz + 1, nz - 1) * nx + ix]
 			verts[i] = Vector3(x, heights[i], z)
 			norms[i] = Vector3(hl - hr, 2.0 * step, hd - hu).normalized()
-			cols[i] = _color_at(x, z).srgb_to_linear()  # vertex colours are linear
 	var idx := PackedInt32Array()
 	idx.resize((nx - 1) * (nz - 1) * 6)
 	var k := 0
@@ -204,57 +201,37 @@ func build_terrain_mesh(step := 1.25) -> ArrayMesh:
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = verts
 	arrays[Mesh.ARRAY_NORMAL] = norms
-	arrays[Mesh.ARRAY_COLOR] = cols
 	arrays[Mesh.ARRAY_INDEX] = idx
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	return mesh
 
 
-func _color_at(x: float, z: float) -> Color:
-	var s := surface(x, z)
-	var c: Color = SURFACE_COLORS[s]
-	if s == Surface.FAIRWAY:
-		# Mowing stripes.
-		var stripe := int(floor(-z / 8.0)) % 2
-		c = c.lightened(0.05) if stripe == 0 else c.darkened(0.04)
-	return c
-
-
-## Simple cone trees along the rough edges, as one MultiMesh (one draw call).
-func build_trees() -> MultiMesh:
-	var rng := RandomNumberGenerator.new()
-	rng.seed = trees_seed
-	var xforms: Array[Transform3D] = []
-	var attempts := 0
-	while xforms.size() < 220 and attempts < 5000:
-		attempts += 1
-		var x := rng.randf_range(bounds.position.x - 30.0, bounds.end.x + 30.0)
-		var z := rng.randf_range(bounds.position.y - 20.0, 10.0)
-		var dc := distance_to_centerline(x, z)
-		if dc < fairway_half_width + 14.0:
-			continue
-		if Vector2(x, z).distance_to(green_center) < green_radius + 14.0:
-			continue
-		var sc := rng.randf_range(0.8, 1.5)
-		var t := Transform3D(Basis().scaled(Vector3(sc, sc * rng.randf_range(0.9, 1.3), sc)), Vector3(x, height(x, z), z))
-		xforms.append(t)
-	var cone := CylinderMesh.new()
-	cone.top_radius = 0.0
-	cone.bottom_radius = 2.6
-	cone.height = 9.0
-	cone.radial_segments = 7
-	cone.rings = 1
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.1, 0.27, 0.12)
-	mat.roughness = 1.0
-	cone.material = mat
-	var mm := MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.mesh = cone
-	mm.instance_count = xforms.size()
-	for i in xforms.size():
-		var t := xforms[i]
-		t.origin.y += 4.5 * t.basis.get_scale().y
-		mm.set_instance_transform(i, t)
-	return mm
+## Material for the terrain mesh, fed the same shapes the physics uses.
+func terrain_material() -> ShaderMaterial:
+	var m := ShaderMaterial.new()
+	m.shader = load("res://shaders/terrain.gdshader")
+	var cl := PackedVector2Array(centerline)
+	cl.resize(8)
+	m.set_shader_parameter("centerline", cl)
+	m.set_shader_parameter("centerline_count", centerline.size())
+	m.set_shader_parameter("fairway_half", fairway_half_width)
+	m.set_shader_parameter("rough_half", rough_half_width)
+	m.set_shader_parameter("green_center", green_center)
+	m.set_shader_parameter("green_radius", green_radius)
+	m.set_shader_parameter("fringe_width", fringe_width)
+	var b := PackedVector4Array()
+	for v in bunkers:
+		b.append(Vector4(v.x, v.y, v.z, 0.0))
+	b.resize(6)
+	m.set_shader_parameter("bunkers", b)
+	m.set_shader_parameter("bunker_count", bunkers.size())
+	var pd := PackedVector4Array()
+	for v in ponds:
+		pd.append(Vector4(v.x, v.y, v.z, 0.0))
+	pd.resize(4)
+	m.set_shader_parameter("ponds", pd)
+	m.set_shader_parameter("pond_count", ponds.size())
+	m.set_shader_parameter("tee_pos", Vector2(tee.x, tee.z))
+	m.set_shader_parameter("bounds", Vector4(bounds.position.x, bounds.position.y, bounds.end.x, bounds.end.y))
+	return m
