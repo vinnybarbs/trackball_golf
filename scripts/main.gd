@@ -28,7 +28,12 @@ var club_carries: Array[float] = []
 var camera: Camera3D
 var ball_node: MeshInstance3D
 var marker: MeshInstance3D
+var ball_shadow: MeshInstance3D
+var scenery: Scenery
+var env: Environment
+var sun: DirectionalLight3D
 var tracer_mesh := ImmediateMesh.new()
+var aim_line_mesh := ImmediateMesh.new()
 var tracer_points: PackedVector3Array = []
 var tracer_timer := 0.0
 var _marker_dirty := true
@@ -48,6 +53,7 @@ func _ready() -> void:
 	_build_world()
 	swing.swung.connect(_on_swung)
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	_apply_quality()
 	_start_hole()
 
 
@@ -57,6 +63,14 @@ func _apply_settings() -> void:
 	swing.full_speed = settings.full_speed
 	swing.invert_y = settings.invert_y
 	swing.invert_x = settings.invert_x
+
+
+## Low quality drops the most expensive extras if the cabinet can't hold 60 fps.
+func _apply_quality() -> void:
+	var low := settings.low_quality
+	sun.shadow_enabled = not low
+	scenery.tufts.visible = not low
+	get_viewport().scaling_3d_scale = 0.75 if low else 1.0
 
 
 func _add_action(action: String, keys: Array, buttons: Array) -> void:
@@ -87,6 +101,7 @@ func _setup_input() -> void:
 	_add_action("sens_down", [KEY_F2], [])
 	_add_action("sens_up", [KEY_F3], [])
 	_add_action("invert_y", [KEY_F4], [])
+	_add_action("quality", [KEY_F5], [])
 
 
 func _compute_club_carries() -> void:
@@ -102,63 +117,83 @@ func _compute_club_carries() -> void:
 
 
 func _build_world() -> void:
-	# Sky and light.
-	var env := Environment.new()
+	# Sky, light and haze.
+	env = Environment.new()
 	var sky := Sky.new()
-	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color(0.25, 0.48, 0.82)
-	sky_mat.sky_horizon_color = Color(0.72, 0.82, 0.92)
-	# Below the horizon, match the far hills so the edge of the map doesn't show.
-	sky_mat.ground_horizon_color = Color(0.2, 0.33, 0.17)
-	sky_mat.ground_bottom_color = Color(0.13, 0.25, 0.11)
+	var sky_mat := ShaderMaterial.new()
+	sky_mat.shader = load("res://shaders/sky.gdshader")
 	sky.sky_material = sky_mat
+	sky.radiance_size = Sky.RADIANCE_SIZE_64
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 0.75
+	env.ambient_light_energy = 0.7
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env.tonemap_white = 6.0
+	env.fog_enabled = true
+	env.fog_light_color = Color(0.7, 0.8, 0.9)
+	env.fog_density = 0.0009
+	env.fog_sky_affect = 0.0
+	env.adjustment_enabled = true
+	env.adjustment_saturation = 1.12
+	env.adjustment_contrast = 1.05
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
 
-	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-50, -35, 0)
-	sun.light_energy = 0.95
+	sun = DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-42, -35, 0)
+	sun.light_energy = 1.05
+	sun.light_color = Color(1.0, 0.96, 0.88)
 	sun.shadow_enabled = true
-	sun.directional_shadow_max_distance = 140.0
+	sun.shadow_blur = 1.5
+	sun.directional_shadow_max_distance = 120.0
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	add_child(sun)
 
 	# Terrain.
 	var terrain := MeshInstance3D.new()
 	terrain.mesh = course.build_terrain_mesh()
-	var tmat := StandardMaterial3D.new()
-	tmat.vertex_color_use_as_albedo = true
-	tmat.roughness = 1.0
-	tmat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	terrain.material_override = tmat
+	terrain.material_override = course.terrain_material()
+	terrain.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF  # gentle hills; not worth the shadow pass
 	add_child(terrain)
 
 	# Water.
+	var water_mat := ShaderMaterial.new()
+	water_mat.shader = load("res://shaders/water.gdshader")
 	for p in course.ponds:
 		var water := MeshInstance3D.new()
 		var disc := CylinderMesh.new()
 		disc.top_radius = p.z + 2.5
 		disc.bottom_radius = p.z + 2.5
-		disc.height = 0.05
-		disc.radial_segments = 40
-		var wmat := StandardMaterial3D.new()
-		wmat.albedo_color = Course.SURFACE_COLORS[Course.Surface.WATER]
-		wmat.metallic = 0.0
-		wmat.roughness = 0.35
-		disc.material = wmat
+		disc.height = 0.02
+		disc.radial_segments = 48
 		water.mesh = disc
+		water.material_override = water_mat
+		water.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		water.position = Vector3(p.x, course.height(p.x, p.y) + 1.1, p.y)
 		add_child(water)
 
-	# Trees.
-	var trees := MultiMeshInstance3D.new()
-	trees.multimesh = course.build_trees()
-	add_child(trees)
+	# Trees, shrubs, grass tufts and distant hills.
+	scenery = Scenery.new(course)
+	scenery.build(self, Vector3.ZERO)
+
+	# Tee markers.
+	var tee_dir := Vector3(0, 0, -1).rotated(Vector3.UP, atan2(-(course.pin.x - course.tee.x), -(course.pin.z - course.tee.z)))
+	var tee_side := tee_dir.cross(Vector3.UP)
+	for sgn in [-1.0, 1.0]:
+		var m := MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		sm.radius = 0.12
+		sm.height = 0.24
+		var tm := StandardMaterial3D.new()
+		tm.albedo_color = Color(0.9, 0.15, 0.1)
+		sm.material = tm
+		m.mesh = sm
+		var tp: Vector3 = course.tee + tee_side * 3.0 * sgn + tee_dir * 1.0
+		m.position = Vector3(tp.x, course.height(tp.x, tp.z) + 0.1, tp.z)
+		add_child(m)
 
 	# Pin: cup, pole and flag.
 	var cup := MeshInstance3D.new()
@@ -184,13 +219,27 @@ func _build_world() -> void:
 	pole.position = course.pin + Vector3(0, 1.2, 0)
 	add_child(pole)
 	var flag := MeshInstance3D.new()
-	var flag_mesh := BoxMesh.new()
-	flag_mesh.size = Vector3(0.6, 0.4, 0.01)
-	var flag_mat := StandardMaterial3D.new()
-	flag_mat.albedo_color = Color(0.95, 0.75, 0.1)
-	flag_mesh.material = flag_mat
+	var flag_mesh := PlaneMesh.new()
+	flag_mesh.size = Vector2(0.7, 0.45)
+	flag_mesh.subdivide_width = 8
+	flag_mesh.orientation = PlaneMesh.FACE_Z
+	var flag_mat := ShaderMaterial.new()
+	var flag_shader := Shader.new()
+	flag_shader.code = """shader_type spatial;
+render_mode cull_disabled, diffuse_lambert;
+void vertex() {
+	float x = VERTEX.x + 0.35;  // 0 at the pole
+	VERTEX.z += sin(x * 9.0 - TIME * 6.0) * 0.06 * x;
+}
+void fragment() {
+	ALBEDO = vec3(0.95, 0.72, 0.08);
+	ROUGHNESS = 0.8;
+}
+"""
+	flag_mat.shader = flag_shader
 	flag.mesh = flag_mesh
-	flag.position = course.pin + Vector3(0.3, 2.2, 0)
+	flag.material_override = flag_mat
+	flag.position = course.pin + Vector3(0.36, 2.15, 0)
 	add_child(flag)
 
 	# Ball.
@@ -207,6 +256,27 @@ func _build_world() -> void:
 	sphere.material = ball_mat
 	ball_node.mesh = sphere
 	add_child(ball_node)
+
+	# Soft blob shadow straight under the ball: reads the ball's height in flight.
+	ball_shadow = MeshInstance3D.new()
+	var quad := PlaneMesh.new()
+	quad.size = Vector2(0.5, 0.5)
+	var shadow_mat := ShaderMaterial.new()
+	var shadow_shader := Shader.new()
+	shadow_shader.code = """shader_type spatial;
+render_mode unshaded, blend_mix, depth_draw_never, cull_disabled;
+uniform float strength = 0.55;
+void fragment() {
+	float d = length(UV - vec2(0.5)) * 2.0;
+	ALBEDO = vec3(0.0);
+	ALPHA = (1.0 - smoothstep(0.2, 1.0, d)) * strength;
+}
+"""
+	shadow_mat.shader = shadow_shader
+	quad.material = shadow_mat
+	ball_shadow.mesh = quad
+	ball_shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(ball_shadow)
 
 	# Aim marker: where a full swing with this club lands, ignoring wind.
 	marker = MeshInstance3D.new()
@@ -234,6 +304,17 @@ func _build_world() -> void:
 	tracer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(tracer)
 
+	# Putting guide: a dashed line along the aim, following the green's surface.
+	var aim_line := MeshInstance3D.new()
+	aim_line.mesh = aim_line_mesh
+	var almat := StandardMaterial3D.new()
+	almat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	almat.albedo_color = Color(1, 1, 1, 0.75)
+	almat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	aim_line.material_override = almat
+	aim_line.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(aim_line)
+
 	camera = Camera3D.new()
 	camera.fov = 60.0
 	camera.far = 1500.0
@@ -255,6 +336,9 @@ func _start_hole() -> void:
 	var wa := rng.randf_range(0.0, TAU)
 	wind = Vector3(sin(wa), 0, cos(wa)) * ws
 	ball.wind = wind
+	var wd := Vector2(wind.x, wind.z)
+	scenery.foliage_material.set_shader_parameter("wind_dir", wd.normalized() if wd.length() > 0.1 else Vector2(1, 0))
+	scenery.foliage_material.set_shader_parameter("sway", 0.02 + wd.length() * 0.008)
 	ball.place(course.tee)
 	_clear_tracer()
 	_begin_aim()
@@ -334,7 +418,7 @@ func _hit(power: float, angle: float) -> void:
 	hud.hint = ""
 	mode = Mode.FLIGHT
 	_clear_tracer()
-	marker.visible = false
+	_hide_aim_guides()
 
 
 func _finish_shot() -> void:
@@ -418,6 +502,7 @@ func _apply_english(rel: Vector2) -> void:
 
 func _process(delta: float) -> void:
 	_handle_global_keys()
+	env.fog_density = 0.0003 if mode == Mode.OVERVIEW else 0.0009
 	match mode:
 		Mode.AIM:
 			_process_aim(delta)
@@ -438,6 +523,7 @@ func _process(delta: float) -> void:
 			if Input.is_action_just_pressed("confirm") or Input.is_action_just_pressed("swing_button"):
 				_start_hole()
 	ball_node.position = ball.pos + Vector3(0, BallSim.RADIUS * (BALL_VISUAL_SCALE - 1.0), 0)
+	_update_ball_shadow()
 	_update_camera(delta)
 	_update_hud()
 
@@ -496,6 +582,10 @@ func _handle_global_keys() -> void:
 		settings.full_speed /= 1.05
 		_apply_settings()
 		settings.save_settings()
+	if Input.is_action_just_pressed("quality"):
+		settings.low_quality = not settings.low_quality
+		_apply_quality()
+		settings.save_settings()
 	if Input.is_action_just_pressed("invert_y"):
 		settings.invert_y = not settings.invert_y
 		_apply_settings()
@@ -504,8 +594,10 @@ func _handle_global_keys() -> void:
 
 func _update_marker() -> void:
 	_marker_dirty = false
+	aim_line_mesh.clear_surfaces()
 	if Clubs.is_putter(club):
 		marker.visible = false
+		_draw_putt_line()
 		return
 	var props: Dictionary = Course.SURFACE_PROPS[_lie()]
 	var l := Clubs.launch(club, 1.0, heading, 0.0, props.lie_speed, props.lie_spin)
@@ -513,6 +605,37 @@ func _update_marker() -> void:
 	var p: Vector3 = r.carry_point
 	marker.position = Vector3(p.x, course.height(p.x, p.z) + 0.15, p.z)
 	marker.visible = true
+
+
+func _update_ball_shadow() -> void:
+	var gh := course.height(ball.pos.x, ball.pos.z)
+	var above := maxf(ball.pos.y - gh, 0.0)
+	var n := course.normal(ball.pos.x, ball.pos.z)
+	var basis := Basis(n.cross(Vector3.FORWARD).normalized(), n, Vector3.ZERO)
+	basis.z = basis.x.cross(n).normalized()
+	var sc := 1.0 + above * 0.08
+	ball_shadow.transform = Transform3D(basis.scaled(Vector3(sc, 1, sc)), Vector3(ball.pos.x, gh + 0.03, ball.pos.z))
+	var mat := ball_shadow.mesh.surface_get_material(0) as ShaderMaterial
+	mat.set_shader_parameter("strength", 0.55 / (1.0 + above * 0.15))
+	ball_shadow.visible = ball.state != BallSim.State.HOLED
+
+
+func _draw_putt_line() -> void:
+	var dir := Vector3(0, 0, -1).rotated(Vector3.UP, heading)
+	var length := minf(_dist_to_pin() + 1.5, 15.0)
+	aim_line_mesh.surface_begin(Mesh.PRIMITIVE_LINES)
+	var d := 0.3
+	while d < length:
+		for k in 2:
+			var p := ball.pos + dir * (d + k * 0.25)
+			aim_line_mesh.surface_add_vertex(Vector3(p.x, course.height(p.x, p.z) + 0.02, p.z))
+		d += 0.5
+	aim_line_mesh.surface_end()
+
+
+func _hide_aim_guides() -> void:
+	marker.visible = false
+	aim_line_mesh.clear_surfaces()
 
 
 # --- Camera ------------------------------------------------------------------------
@@ -533,7 +656,7 @@ func _overview_transform() -> Transform3D:
 	var mid := (ball.pos + course.pin) * 0.5
 	var span := ball.pos.distance_to(course.pin)
 	var dir := Vector3(0, 0, -1).rotated(Vector3.UP, _heading_to(course.pin))
-	var pos := mid - dir * span * 0.25 + Vector3.UP * maxf(span * 0.75, 40.0)
+	var pos := mid - dir * span * 0.62 + Vector3.UP * maxf(span * 0.4, 30.0)
 	return Transform3D(Basis(), pos).looking_at(mid, Vector3.UP)
 
 
@@ -611,6 +734,7 @@ func _update_hud() -> void:
 			"Last swing peak: %.0f counts/s" % swing.last_speed,
 			"Full power at: %.0f counts/s (F2/F3)" % settings.full_speed,
 			"Invert Y: %s (F4)" % ("on" if settings.invert_y else "off"),
+			"Quality: %s (F5)" % ("low" if settings.low_quality else "high"),
 			"Swing phase: %s" % Swing.Phase.keys()[swing.phase],
 		])
 	else:

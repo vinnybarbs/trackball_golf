@@ -34,6 +34,7 @@ power scale is adjustable. With a keyboard plugged in:
 - **F1** shows a debug panel with the last swing's speed in counts per second.
 - **F2** makes full power harder to reach, **F3** easier (5% per press).
 - **F4** flips the trackball's forward/back direction if the swing feels reversed.
+- **F5** switches to low quality (no shadows or grass tufts, 75% render scale) if the frame rate drops. F1 shows FPS.
 
 Settings save automatically to `/userdata/saves/ports/TrackballGolf/`.
 
@@ -59,6 +60,7 @@ If it doesn't start, SSH in and run `chmod +x /userdata/roms/ports/TrackballGolf
 - Physics checks: `godot --headless --path . -s tests/test_physics.gd`
 - Play-through with screenshots (needs a display or `xvfb-run`):
   `godot --path . --fixed-fps 60 -s tests/smoke_test.gd -- /tmp/shots`
+- Review stills: `godot --path . --fixed-fps 60 -s tests/stills.gd -- /tmp/stills`
 - Export: Project > Export > Linux (or `godot --headless --export-release "Linux" build/linux/TrackballGolf.x86_64`).
 
 ### Layout
@@ -71,10 +73,14 @@ If it doesn't start, SSH in and run `chmod +x /userdata/roms/ports/TrackballGolf
 | `scripts/clubs.gd` | Club set and launch conditions |
 | `scripts/main.gd` | Game loop, camera, aiming, scoring |
 | `scripts/hud.gd` | On-screen display |
+| `scripts/scenery.gd` | Procedural trees, shrubs, grass tufts, distant hills |
+| `shaders/` | Turf, foliage, water and sky shaders |
 | `batocera/` | Port launcher, hotkey exit mapping, gamelist entry |
 
 ### Performance budget (SER3)
 
 Compatibility renderer, 720p internal resolution scaled to the screen,
-vertex-coloured terrain (no textures yet), trees as one instanced mesh, one
-shadowed light. Keep new art inside that budget so it holds 60 fps.
+procedural shaders instead of textures, every kind of foliage drawn as one
+instanced mesh (about 15 draw calls for the whole scene), the terrain
+excluded from the shadow pass, and one shadowed light. F5 drops to a low
+preset if needed. Keep new art inside that budget so it holds 60 fps.

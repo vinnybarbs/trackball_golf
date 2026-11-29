@@ -9,6 +9,7 @@ var full_speed := 9000.0    # trackball counts/s for a 100% swing
 var invert_y := false
 var invert_x := false
 var show_debug := false
+var low_quality := false   # no shadows or grass tufts, 75% render scale
 
 
 func load_settings() -> void:
@@ -19,6 +20,7 @@ func load_settings() -> void:
 	invert_y = cfg.get_value("trackball", "invert_y", invert_y)
 	invert_x = cfg.get_value("trackball", "invert_x", invert_x)
 	show_debug = cfg.get_value("display", "show_debug", show_debug)
+	low_quality = cfg.get_value("display", "low_quality", low_quality)
 
 
 func save_settings() -> void:
@@ -27,4 +29,5 @@ func save_settings() -> void:
 	cfg.set_value("trackball", "invert_y", invert_y)
 	cfg.set_value("trackball", "invert_x", invert_x)
 	cfg.set_value("display", "show_debug", show_debug)
+	cfg.set_value("display", "low_quality", low_quality)
 	cfg.save(PATH)
